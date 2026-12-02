@@ -21,8 +21,13 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      # FIX: the default package list includes the retired "tools" package,
+      # which made sdkmanager fail. Only install platform-tools here;
+      # Gradle downloads the platform and build-tools it needs.
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools"
 
       - name: Set up Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
@@ -77,8 +82,28 @@ jobs:
       - name: Build APK
         run: gradle assembleRelease --no-daemon --stacktrace
 
-      - name: Name the APK
-        run: cp app/build/outputs/apk/release/app-release.apk GameAssistant-${VER}.apk
+      # Works whether or not your build.gradle already signs the release build.
+      # If Gradle produced an unsigned APK, sign it with the cached key.
+      - name: Name and sign the APK
+        run: |
+          set -e
+          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
+          if [ -z "$APK" ]; then
+            echo "No APK found in app/build/outputs/apk/release"
+            exit 1
+          fi
+          echo "Built: $APK"
+          if echo "$APK" | grep -q unsigned; then
+            APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+            echo "Signing with $APKSIGNER"
+            "$APKSIGNER" sign \
+              --ks ~/.android/debug.keystore \
+              --ks-pass pass:android --key-pass pass:android \
+              --ks-key-alias androiddebugkey \
+              --out "GameAssistant-${VER}.apk" "$APK"
+          else
+            cp "$APK" "GameAssistant-${VER}.apk"
+          fi
 
       - name: Save APK as artifact
         uses: actions/upload-artifact@v4
